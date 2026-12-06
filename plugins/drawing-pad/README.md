@@ -86,6 +86,18 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - Each session's sheet lives only in this app window's memory across navigation.
   Reload/restart/disable loses unsent work. No editable draft persistence.
 
+## Graph shapes and side placement
+
+A second toolbar row has Vertex (circle with the first free letter), Edge and Arrow
+(drag; ends snap to vertices, a drag within one vertex makes a loop, an opposite
+arrow bends aside) and Text (click to type a weight or note; clicking a vertex
+renames it). Shapes are ordinary pen strokes, so Undo, Eraser and export apply.
+The vertex letter can be changed but vertices cannot be moved.
+
+The pad opens beside the page (`placement: "side"`), so the conversation, native
+answers, dictation and Send stay usable while drawing. Speech goes through the
+native input's own microphone.
+
 ## Keyboard shortcuts
 
 Settings → Keyboard → Drawing Pad lists all four actions, including when the pad

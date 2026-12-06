@@ -123,6 +123,10 @@ export interface PluginSurfaceProps {
 	title: string;
 	/** Defaults to the translucent, blurred Chains-like background. */
 	background?: "dimmed" | "opaque";
+	/** "side" takes the right half of the page body and leaves the left half
+	 * visible and interactive, including native answering and sending. Fixed at
+	 * open; defaults to covering the whole body. */
+	placement?: "cover" | "side";
 	content: PluginUiContent;
 	onClose?: () => void | Promise<void>;
 }

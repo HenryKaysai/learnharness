@@ -1,8 +1,26 @@
 /** Adapted from hrdkj/learnharness, codex/handwriting-contribution (48dd022).
  * See THIRD-PARTY.md. Coordinates and pressure remain in unrestricted world space. */
 export interface Point { x: number; y: number; pressure: number }
-export interface Stroke { tool: "pen" | "eraser"; points: Point[] }
-export type Tool = Stroke["tool"] | "hand";
+export interface Stroke {
+  tool: "pen" | "eraser";
+  points: Point[];
+  /** Graph vertex circle; `points` is its outline, so erasing works unchanged. */
+  vertex?: { x: number; y: number; radius: number };
+  /** Vertex centers an edge or arrow is attached to, tail first. */
+  link?: { from: Offset; to: Offset };
+  /** Text centered on `at`. A pure label has `points` along its midline and no ink line. */
+  label?: { text: string; at: Offset; line: boolean };
+}
+type Offset = { x: number; y: number };
+export type ShapeTool = "vertex" | "edge" | "arrow" | "text";
+export type Tool = Stroke["tool"] | "hand" | ShapeTool;
+export const LABEL_SIZE = 20;
+/** Fixed advance per character, so bounds never depend on canvas text metrics. */
+export function labelWidth(text: string): number { return Math.max(1, [...text].length) * 12; }
+export function labelBounds(label: NonNullable<Stroke["label"]>): StrokeBounds {
+  const x = labelWidth(label.text) / 2, y = LABEL_SIZE / 2 + 3;
+  return { left: label.at.x - x, top: label.at.y - y, right: label.at.x + x, bottom: label.at.y + y };
+}
 
 export function strokeWidth(a: Point, b: Point): number {
   return 1.5 + 3 * (a.pressure + b.pressure) / 2;
@@ -36,6 +54,10 @@ function measure(stroke: Stroke): StrokeBounds {
     const radius = strokeWidth(a, b) / 2;
     left = Math.min(left, a.x - radius, b.x - radius); top = Math.min(top, a.y - radius, b.y - radius);
     right = Math.max(right, a.x + radius, b.x + radius); bottom = Math.max(bottom, a.y + radius, b.y + radius);
+  }
+  if (stroke.label) {
+    const box = labelBounds(stroke.label);
+    left = Math.min(left, box.left); top = Math.min(top, box.top); right = Math.max(right, box.right); bottom = Math.max(bottom, box.bottom);
   }
   return { left, top, right, bottom };
 }
@@ -145,7 +167,14 @@ export function paintSegment(context: CanvasRenderingContext2D, a: Point, b: Poi
   }
 }
 export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, color: string): void {
-  stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, color));
+  if (!stroke.label?.line) stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, color));
+  if (stroke.label) {
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = color;
+    context.font = `600 ${LABEL_SIZE}px sans-serif`;
+    context.textAlign = "center"; context.textBaseline = "middle";
+    context.fillText(stroke.label.text, stroke.label.at.x, stroke.label.at.y, labelWidth(stroke.label.text));
+  }
 }
 /** Full repaint of already-resolved visible strokes. Leaves the world
  * transform set, so later segments can be painted on top incrementally. */

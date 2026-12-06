@@ -921,6 +921,7 @@ disposal performs cleanup without a close notification.
 export interface PluginSurfaceProps {
     title: string;
     background?: "dimmed" | "opaque";
+    placement?: "cover" | "side";
     content: PluginUiContent;
     onClose?: () => void | Promise<void>;
 }
@@ -932,6 +933,7 @@ export interface PluginSurfaceProps {
 
 - [title](#pluginsurfaceprops-title)
 - [background](#pluginsurfaceprops-background)
+- [placement](#pluginsurfaceprops-placement)
 - [content](#pluginsurfaceprops-content)
 - [onClose](#pluginsurfaceprops-onclose)
 
@@ -949,6 +951,16 @@ Defaults to the translucent, blurred Chains-like background.
 
 ```ts
 background?: "dimmed" | "opaque";
+```
+
+### PluginSurfaceProps placement
+
+"side" takes the right half of the page body and leaves the left half
+visible and interactive, including native answering and sending. Fixed at
+open; defaults to covering the whole body.
+
+```ts
+placement?: "cover" | "side";
 ```
 
 ### PluginSurfaceProps content

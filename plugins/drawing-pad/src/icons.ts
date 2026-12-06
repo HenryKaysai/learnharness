@@ -3,3 +3,7 @@ export const PEN = icon('<path d="m16 3 5 5M4 20l4-1L21 6a2.12 2.12 0 0 0-3-3L5 
 export const ERASER = icon('<path d="m4 13 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-9 9H7l-3-3a3 3 0 0 1 0-4Z"/><path d="m9 8 7 7M11 20h10"/>');
 export const HAND = icon('<path d="M8 13V5a2 2 0 0 1 4 0v7M12 11V3a2 2 0 0 1 4 0v9M16 11V5a2 2 0 0 1 4 0v10c0 4-3 7-7 7h-1c-2 0-4-1-5-3l-4-6a2 2 0 0 1 3-2l2 2"/>');
 export const UNDO = icon('<path d="M3 10h6M3 10V4M3 10a9 9 0 1 1 2 9"/>');
+export const VERTEX = icon('<circle cx="12" cy="12" r="9"/><path d="m9 16 3-8 3 8M10 13h4"/>');
+export const EDGE = icon('<circle cx="5" cy="19" r="3"/><circle cx="19" cy="5" r="3"/><path d="M7 17 17 7"/>');
+export const ARROW = icon('<path d="M5 19 19 5M9 5h10v10"/>');
+export const TEXT = icon('<path d="M5 7V4h14v3M12 4v16M9 20h6"/>');

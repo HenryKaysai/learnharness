@@ -19,7 +19,11 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 	if (!isInteractionElementVisible(scope)) return false;
 	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
 	if (!controller.isElementEligible(scope)) return false;
-	const foreground = controller.getTopLayer();
+	let foreground = controller.getTopLayer();
+	// A side view leaves the page beside it in charge of that page's keys.
+	if (foreground?.aside && controller.ownerOf(scope)?.id !== foreground.id) {
+		foreground = [...controller.getSnapshot()].reverse().find(layer => !layer.aside && controller.isLayerEligible(layer.id)) ?? null;
+	}
 	// Content views retain sidebar pointer access, but own content-area keys.
 	if (foreground?.kind === "view") {
 		const owner = controller.ownerOf(scope);

@@ -15,6 +15,8 @@ export interface InteractionLayer {
 	id: LayerId;
 	kind: LayerKind;
 	ownerId?: LayerId | null;
+	/** A view beside the page, which keeps its own keys and interaction. */
+	aside?: boolean;
 	rootRef: RefObject<HTMLElement | null>;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
 	/** Owned popup container outside the visual/clipping frame. Views opt in;
@@ -439,6 +441,7 @@ export function useInteractionLayers(): InteractionLayersController {
 
 export interface UseInteractionLayerOptions {
 	id?: LayerId;
+	aside?: boolean;
 	kind: LayerKind;
 	enabled: boolean;
 	ownerId?: LayerId | null;
@@ -466,7 +469,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 		const domOwner = controller.ownerOf(rootRef.current?.parentElement ?? null);
 		const ownerId = explicitOwner === undefined ? anchorOwner?.id ?? domOwner?.id ?? inheritedOwner : explicitOwner;
 		return controller.register({
-			id, kind, rootRef, ownerId,
+			id, kind, rootRef, ownerId, aside: latest.current.aside,
 			onClose: reason => latest.current.onClose?.(reason),
 			portalRef: latest.current.portalRef,
 			anchorRef: latest.current.anchorRef,

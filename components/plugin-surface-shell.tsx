@@ -44,10 +44,11 @@ function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, remembered = 
 }
 
 /** A view, not a modal: no trap, global hiding, viewport portal or scroll lock. */
-export function PluginSurface({ pluginId, title, background = "dimmed", onClose, runtime, boundary, opener, children }: {
+export function PluginSurface({ pluginId, title, background = "dimmed", placement = "cover", onClose, runtime, boundary, opener, children }: {
 	pluginId?: string;
 	title: string;
 	background?: PluginSurfaceProps["background"];
+	placement?: PluginSurfaceProps["placement"];
 	onClose?: () => void | Promise<void>;
 	runtime: SurfaceRuntime;
 	boundary: SurfaceBoundary;
@@ -85,12 +86,19 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 		});
 	}, [boundary, controller, layerId, opener]);
 	const layer = useInteractionLayer({
-		id: layerId, kind: "view", enabled: !runtime.signal.aborted && !boundary.signal.aborted,
+		id: layerId, kind: "view", aside: placement === "side", enabled: !runtime.signal.aborted && !boundary.signal.aborted,
 		// Stack siblings share only the page owner, never another surface's
 		// lifecycle (a menu/dialog may explicitly own a surface descendant).
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		rootRef: root, portalRef: popup, onClose: close, focusInitial,
 	});
+	// The page body gives up its right half rather than being covered.
+	useLayoutEffect(() => {
+		if (placement !== "side") return;
+		const { style } = boundary.body, original = style.paddingRight;
+		style.paddingRight = "50%";
+		return () => { style.paddingRight = original; };
+	}, [boundary, placement]);
 	useLayoutEffect(() => {
 		if (runtime.signal.aborted) return;
 		if (boundary.signal.aborted || !boundary.stack?.isConnected || !boundary.body.isConnected) {
@@ -104,7 +112,7 @@ export function PluginSurface({ pluginId, title, background = "dimmed", onClose,
 		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
 			<div data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
-				className={`pointer-events-auto absolute inset-0 flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
+				className={`pointer-events-auto absolute ${placement === "side" ? "inset-y-0 right-0 w-1/2 border-l border-border" : "inset-0"} flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
 				style={{ zIndex: 100 + layer.order }}>
 			<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			<button type="button" onClick={close} aria-label="Close" title="Close"

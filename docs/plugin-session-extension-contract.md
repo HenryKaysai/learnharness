@@ -157,6 +157,9 @@ reading only on teach checks. Public DTOs have empty inapplicable channels; none
 text/images reject. Transport/envelopes omit inapplicable channels, preserving absence versus
 presence. Practice custom submissions have submission/thinking, not reading-thinking.
 
+Surfaces opened with `placement: "side"` take the right half of the page body;
+the left half stays interactive and keeps its page keys.
+
 ## 7. Images, transport and model admission
 
 Use additive optional native image fields beside existing strings; old records replay without

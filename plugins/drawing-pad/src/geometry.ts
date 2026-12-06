@@ -1,4 +1,4 @@
-import { strokeWidth, visibleStrokes, type Stroke } from "./strokes.ts";
+import { labelBounds, strokeWidth, visibleStrokes, type Stroke } from "./strokes.ts";
 
 export interface Offset { x: number; y: number }
 export interface Bounds extends Offset { width: number; height: number }
@@ -23,6 +23,10 @@ export function referenceBounds(width: number, height: number): Bounds {
 export function inkBounds(history: readonly Stroke[]): Bounds | undefined {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const stroke of visibleStrokes(history)) {
+    if (stroke.label) {
+      const box = labelBounds(stroke.label);
+      left = Math.min(left, box.left); top = Math.min(top, box.top); right = Math.max(right, box.right); bottom = Math.max(bottom, box.bottom);
+    }
     for (let i = 0; i < stroke.points.length; i++) {
       const a = stroke.points[Math.max(0, i - 1)]!, b = stroke.points[i]!;
       const radius = strokeWidth(a, b) / 2;
