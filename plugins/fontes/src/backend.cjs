@@ -7,7 +7,7 @@ const { execFile, spawn } = require("node:child_process");
 
 const DEFAULT_ROOT = path.join(os.homedir(), "Desktop", "PAA1");
 const SOURCES = ["material/PAA1-slides/pdf", "material/PAA1-slides/prova1", "material/PAA1-slides/prova2",
-	"material/PAA1-slides/lista1-frederico.pdf", "guia-exame/modulos", "guia-exame/prompts", "guia-exame/00-PLANO.md", "guia-exame/lista-do-professor.md"];
+	"material/PAA1-slides/lista1-frederico.pdf", "guia-exame/modulos", "guia-exame/prompts", "guia-exame/00-PLANO-reta-final.md", "guia-exame/00-PLANO.md", "guia-exame/lista-do-professor.md"];
 const EXTENSIONS = new Set([".pdf", ".md", ".txt"]);
 const MAX_TEXT = 512 * 1024;
 
