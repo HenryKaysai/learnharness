@@ -1,0 +1,14 @@
+.fontes { display: flex; flex-direction: column; gap: 8px; padding: 16px; height: 100%; box-sizing: border-box; overflow: auto; color: var(--foreground); }
+.fontes-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fontes-toolbar input { width: 4.5em; background: var(--background); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px; }
+.fontes-status { margin: 0; min-height: 1.4em; }
+.fontes-columns { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.fontes-list { flex: 1 1 220px; max-width: 340px; }
+.fontes-list h3, .fontes-reader h3 { margin: 12px 0 6px; font-weight: 600; }
+.fontes-row { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.fontes-name { background: none; border: 0; color: inherit; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.fontes-name:hover { text-decoration: underline; }
+.fontes-reader { flex: 3 1 360px; min-width: 0; }
+.fontes-reader img { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); background: #fff; }
+.fontes-reader pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fontes-manual textarea { width: 100%; background: var(--background); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 6px; }

@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "fontes",
+  "name": "Fontes",
+  "version": "1.0.0",
+  "minAppVersion": "0.7.0",
+  "description": "Slides, provas, listas e guias de estudo: ler e copiar caminhos para a conversa.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}
