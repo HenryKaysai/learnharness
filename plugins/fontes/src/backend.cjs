@@ -7,7 +7,7 @@ const { execFile, spawn } = require("node:child_process");
 
 const DEFAULT_ROOT = path.join(os.homedir(), "Desktop", "PAA1");
 const SOURCES = ["material/PAA1-slides/pdf", "material/PAA1-slides/prova1", "material/PAA1-slides/prova2",
-	"material/PAA1-slides/lista1-frederico.pdf", "guia-exame/modulos", "guia-exame/prompts", "guia-exame/00-PLANO.md"];
+	"material/PAA1-slides/lista1-frederico.pdf", "guia-exame/modulos", "guia-exame/prompts", "guia-exame/00-PLANO.md", "guia-exame/lista-do-professor.md"];
 const EXTENSIONS = new Set([".pdf", ".md", ".txt"]);
 const MAX_TEXT = 512 * 1024;
 
@@ -17,7 +17,7 @@ const run = (command, args) => new Promise((resolve, reject) => {
 });
 
 function groupOf(relative) {
-	if (relative.includes("/prova") || relative.includes("lista1")) return "Provas e listas";
+	if (relative.includes("/prova") || relative.includes("lista1") || relative.includes("lista-do-professor")) return "Provas e listas";
 	if (relative.includes("/pdf/")) return "Slides";
 	if (relative.includes("/prompts/")) return "Prompts";
 	return "Guias";

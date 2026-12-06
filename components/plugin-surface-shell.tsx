@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { InteractionLayerOwner, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import type { PluginSurfaceProps } from "@/src/core";
@@ -9,6 +9,11 @@ interface SurfaceRuntime {
 	signal: AbortSignal;
 	report(error: unknown): void;
 	dispose(): void;
+}
+const SIDE_KEY = "lh-side-surface-percent";
+const clampSide = (percent: number) => Math.min(75, Math.max(25, Math.round(percent * 10) / 10));
+function readSide(): number {
+	try { const saved = Number(window.localStorage.getItem(SIDE_KEY)); return saved ? clampSide(saved) : 50; } catch { return 50; }
 }
 const EDITABLE_FIELDS = "input:not([type]), input[type='text'], input[type='search'], input[type='email'], input[type='url'], input[type='tel'], input[type='password'], input[type='number'], textarea, [contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only']";
 
@@ -92,13 +97,27 @@ export function PluginSurface({ pluginId, title, background = "dimmed", placemen
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		rootRef: root, portalRef: popup, onClose: close, focusInitial,
 	});
-	// The page body gives up its right half rather than being covered.
+	// The page body gives up the side width rather than being covered; the
+	// divider on the frame's left edge moves it, and the choice is remembered.
+	const [sidePercent, setSidePercent] = useState(readSide);
+	const frame = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		if (placement !== "side") return;
 		const { style } = boundary.body, original = style.paddingRight;
-		style.paddingRight = "50%";
+		style.paddingRight = `${sidePercent}%`;
 		return () => { style.paddingRight = original; };
-	}, [boundary, placement]);
+	}, [boundary, placement, sidePercent]);
+	const saveSide = (percent: number) => { try { window.localStorage.setItem(SIDE_KEY, String(percent)); } catch {} };
+	const dragDivider = (event: PointerEvent<HTMLDivElement>) => {
+		const box = frame.current?.parentElement?.getBoundingClientRect();
+		if (!box?.width || !(event.buttons & 1)) return;
+		setSidePercent(clampSide((box.right - event.clientX) / box.width * 100));
+	};
+	const keyDivider = (event: KeyboardEvent<HTMLDivElement>) => {
+		const step = event.key === "ArrowLeft" ? 2 : event.key === "ArrowRight" ? -2 : 0;
+		if (!step) return;
+		event.preventDefault(); const next = clampSide(sidePercent + step); setSidePercent(next); saveSide(next);
+	};
 	useLayoutEffect(() => {
 		if (runtime.signal.aborted) return;
 		if (boundary.signal.aborted || !boundary.stack?.isConnected || !boundary.body.isConnected) {
@@ -111,9 +130,14 @@ export function PluginSurface({ pluginId, title, background = "dimmed", placemen
 	return <InteractionLayerOwner.Provider value={layer.id}>
 		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
-			<div data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
-				className={`pointer-events-auto absolute ${placement === "side" ? "inset-y-0 right-0 w-1/2 border-l border-border" : "inset-0"} flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
-				style={{ zIndex: 100 + layer.order }}>
+			<div ref={frame} data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
+				className={`pointer-events-auto absolute ${placement === "side" ? "inset-y-0 right-0 border-l border-border" : "inset-0"} flex min-h-0 flex-col overflow-hidden outline-none ${background === "opaque" ? "bg-background" : "bg-background/80 backdrop-blur-sm"}`}
+				style={{ zIndex: 100 + layer.order, ...(placement === "side" ? { width: `${sidePercent}%` } : {}) }}>
+			{placement === "side" && <div role="separator" aria-orientation="vertical" aria-label="Resize panel" tabIndex={0}
+				aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(100 - sidePercent)} title="Drag to resize"
+				onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); }}
+				onPointerMove={dragDivider} onPointerUp={() => saveSide(sidePercent)} onKeyDown={keyDivider}
+				className="absolute inset-y-0 left-0 z-20 w-2 -translate-x-1/2 cursor-col-resize touch-none hover:bg-border focus-visible:bg-border" />}
 			<div className="min-h-0 w-full flex-1 overflow-y-auto">{children}</div>
 			<button type="button" onClick={close} aria-label="Close" title="Close"
 				className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
