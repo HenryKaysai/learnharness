@@ -1,8 +1,8 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
-import { PEN, ERASER, HAND, UNDO, VERTEX, EDGE, ARROW, TEXT } from "./icons.ts";
-import { connectorStroke, nextVertexName, textStroke, vertexAt, vertexStroke } from "./shapes.ts";
+import { PEN, ERASER, HAND, UNDO, VERTEX, EDGE, ARROW, TEXT, TABLE, RECT, ELLIPSE, TRIANGLE } from "./icons.ts";
+import { PALETTE, geometricStroke, keepInk, paintTarget, recolored, cellAt, cellBox, parseTable, tableStroke, withCell, connectorStroke, nextVertexName, textStroke, vertexAt, vertexStroke } from "./shapes.ts";
 import { referenceFor, mountReference } from "./reference.ts";
 import { referenceBounds, viewOrigin } from "./geometry.ts";
 import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type ShapeTool, type Stroke } from "./strokes.ts";
@@ -72,8 +72,18 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
   const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
   const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
-  const shapeButtons = ([["vertex", "Vertex", VERTEX], ["edge", "Edge", EDGE], ["arrow", "Arrow", ARROW], ["text", "Text", TEXT]] as const)
+  const shapeButtons = ([["vertex", "Vertex", VERTEX], ["edge", "Edge", EDGE], ["arrow", "Arrow", ARROW], ["text", "Text", TEXT], ["table", "Table", TABLE], ["rect", "Rectangle", RECT], ["ellipse", "Ellipse", ELLIPSE], ["triangle", "Triangle", TRIANGLE]] as const)
     .map(([tool, label, icon]) => [tool, toolButton(label, () => sheets.setTool(state, tool), icon, shapes)] as const);
+  const swatches = document.createElement("div"); swatches.className = "drawing-pad-colors";
+  swatches.setAttribute("role", "group"); swatches.setAttribute("aria-label", "Paint color: click a swatch, then a vertex, shape or line");
+  root.insertBefore(swatches, viewport);
+  let paintColor: string = PALETTE[0];
+  const swatchButtons = PALETTE.map(color => {
+    const swatch = document.createElement("button"); swatch.type = "button"; swatch.style.background = color;
+    swatch.title = swatch.ariaLabel = `Paint ${color}`;
+    swatch.addEventListener("click", () => { paintColor = color; if (state.tool === "paint") renderChrome(); else sheets.setTool(state, "paint"); }, { signal });
+    swatches.append(swatch); return [color, swatch] as const;
+  });
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
   const editable = () => !disposed && !signal.aborted && !preparing && !failure && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
@@ -99,6 +109,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const draft = state.draft;
     toolbar.setAttribute("aria-label", `Drawing tools. ${state.tool[0]!.toUpperCase()}${state.tool.slice(1)} selected.`);
     for (const [tool, handle] of shapeButtons) setButton(handle, { variant: state.tool === tool ? "secondary" : "outline", disabled: preparing || !!failure });
+    for (const [color, swatch] of swatchButtons) {
+      swatch.disabled = preparing || !!failure;
+      swatch.classList.toggle("selected", state.tool === "paint" && color === paintColor);
+    }
     setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: preparing || !!failure });
     setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: preparing || !!failure });
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
@@ -201,38 +215,96 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const buildShape = (): Stroke => {
     const { tool, from, to } = shape!;
     if (tool === "vertex") return vertexStroke(to, nextVertexName(visibleNow()));
+    if (tool === "rect" || tool === "ellipse" || tool === "triangle") return geometricStroke(tool, from, to) ?? { tool: "pen", points: [] };
     return connectorStroke(visibleNow(), from, to, tool === "arrow") ?? { tool: "pen", points: [] };
   };
   const showShape = () => { active = buildShape(); painted = undefined; livePainted = undefined; scheduleInk(); };
-  /** Type a weight or note at a point; on a vertex, rename it. */
-  const openEntry = (where: Point) => {
-    const draft = state.draft;
-    if (!draft || !view) return;
-    const renamed = vertexAt(visibleNow(), where);
+  /** One floating input over the sheet. `done` runs once with the trimmed text,
+   * or undefined when cancelled; returning false keeps the input open. */
+  const openInput = (where: { x: number; y: number }, value: string, label: string, done: (text: string | undefined) => boolean | void,
+    keys?: (event: KeyboardEvent, input: HTMLInputElement) => (() => void) | undefined) => {
+    if (!view) return;
     const input = document.createElement("input"); input.className = "drawing-pad-entry"; input.maxLength = 60;
-    input.setAttribute("aria-label", renamed ? "Vertex name" : "Text");
-    input.value = renamed?.label?.text ?? "";
-    const anchor = renamed?.vertex ?? where;
-    input.style.left = `${anchor.x + view.origin.x}px`; input.style.top = `${anchor.y + view.origin.y}px`;
-    let done = false;
-    const close = (keep: boolean) => {
-      if (done) return;
-      done = true; entry = undefined;
-      const text = input.value.trim(), current = state.draft;
+    input.setAttribute("aria-label", label); input.title = label; input.value = value;
+    input.style.left = `${where.x + view.origin.x}px`; input.style.top = `${where.y + view.origin.y}px`;
+    let closed = false;
+    const close = (keep: boolean, force = true) => {
+      if (closed) return true;
+      closed = true;
+      if (done(keep ? input.value.trim() : undefined) === false && !force) { closed = false; return false; }
+      if (entry?.input === input) entry = undefined;
       input.remove();
-      if (!keep || !text || !current || current.id !== draft.id) return;
-      if (!renamed) commitHistory([...current.strokes, textStroke(where, text)]);
-      // Replacing keeps Undo simple: one step back removes the renamed vertex.
-      else if (text !== renamed.label?.text) commitHistory(current.strokes.map(stroke => stroke === renamed ? vertexStroke(renamed.vertex!, text) : stroke));
+      return true;
     };
-    entry = { input, commit: () => close(true) };
+    entry = { input, commit: () => { close(true); } };
     input.addEventListener("keydown", event => {
       event.stopPropagation();
-      if (event.key === "Enter") { close(true); viewport.focus({ preventScroll: true }); }
+      const next = keys?.(event, input);
+      if (next || event.key === "Enter") {
+        event.preventDefault();
+        if (close(true, false)) { if (next) next(); else viewport.focus({ preventScroll: true }); }
+      }
       else if (event.key === "Escape") { event.preventDefault(); close(false); viewport.focus({ preventScroll: true }); }
     });
-    input.addEventListener("blur", () => close(true));
+    input.addEventListener("blur", () => { close(true); });
     viewport.append(input); input.focus(); input.select();
+    return input;
+  };
+  /** Type a weight or note at a point; on a vertex, rename it. */
+  const openText = (where: Point) => {
+    const draft = state.draft;
+    if (!draft) return;
+    const renamed = vertexAt(visibleNow(), where);
+    openInput(renamed?.vertex ?? where, renamed?.label?.text ?? "", renamed ? "Vertex name" : "Text", text => {
+      const current = state.draft;
+      if (!text || !current || current.id !== draft.id) return;
+      if (!renamed) commitHistory([...current.strokes, textStroke(where, text)]);
+      else if (text !== renamed.label?.text) commitHistory([...current.strokes, { ...keepInk(vertexStroke(renamed.vertex!, text), renamed), replaces: renamed }]);
+    });
+  };
+  /** Tab and arrows walk the cells; Enter goes down. */
+  const openCell = (table: Stroke, row: number, column: number) => {
+    const draft = state.draft;
+    if (!draft) return;
+    const box = cellBox(table, row, column), rows = table.table!.cells.length, columns = table.table!.widths.length;
+    let latest = table;
+    const input = openInput(box, table.table!.cells[row]![column]!, `Row ${row + 1}, column ${column + 1}`, text => {
+      const current = state.draft;
+      if (text === undefined || !current || current.id !== draft.id || text === table.table!.cells[row]![column]) return;
+      latest = withCell(table, row, column, text);
+      commitHistory([...current.strokes, latest]);
+    }, (event, field) => {
+      const go = (r: number, c: number) => r >= 0 && r < rows && c >= 0 && c < columns ? () => openCell(latest, r, c) : undefined;
+      const index = row * columns + column + (event.shiftKey ? -1 : 1);
+      if (event.key === "Tab") return go(Math.floor(index / columns), ((index % columns) + columns) % columns);
+      if (event.key === "Enter" || event.key === "ArrowDown") return go(row + 1, column);
+      if (event.key === "ArrowUp") return go(row - 1, column);
+      if (event.key === "ArrowLeft" && field.selectionEnd === 0) return go(row, column - 1);
+      if (event.key === "ArrowRight" && field.selectionStart === field.value.length) return go(row, column + 1);
+      return undefined;
+    });
+    if (input) input.style.width = `${Math.max(56, box.width)}px`;
+  };
+  const openTable = (where: Point) => {
+    const draft = state.draft;
+    if (!draft) return;
+    const cell = cellAt(visibleNow(), where);
+    if (cell) { openCell(cell.table, cell.row, cell.column); return; }
+    let created: Stroke | undefined;
+    const input = openInput(where, "", "New table: rows x columns (4x6) or names (A B C)", text => {
+      const current = state.draft;
+      if (!text || !current || current.id !== draft.id) return;
+      const cells = parseTable(text);
+      if (!cells) return false;
+      created = tableStroke(where, cells);
+      commitHistory([...current.strokes, created]);
+    }, event => event.key === "Enter" && parseTable((event.target as HTMLInputElement).value)
+      ? () => { if (created) openCell(created, Math.min(1, created.table!.cells.length - 1), Math.min(1, created.table!.widths.length - 1)); } : undefined);
+    if (input) { input.placeholder = "4x6 or A B C"; input.style.width = "180px"; }
+  };
+  const paintAt = (where: Point) => {
+    const current = state.draft, target = current && paintTarget(visibleNow(), where);
+    if (current && target) commitHistory([...current.strokes, recolored(target, paintColor)]);
   };
   const flush = () => {
     entry?.commit();
@@ -292,7 +364,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (shape) {
       if (event.pointerType === "pen" && event.pressure <= 0) return;
       shape.to = point(event);
-      if (shape.tool !== "text") showShape();
+      if (shape.tool !== "text" && shape.tool !== "table" && shape.tool !== "paint") showShape();
       return;
     }
     if (state.tool === "hand") return;
@@ -313,10 +385,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (pointerId !== event.pointerId) return;
     if (panDrag && event.type === "pointerup" && event.pointerType !== "pen") sheets.setPan(state,
       { x: panDrag.pan.x + event.clientX - panDrag.x, y: panDrag.pan.y + event.clientY - panDrag.y });
-    let typeAt: Point | undefined;
+    let typeAt: (() => void) | undefined;
     if (shape) {
       if (event.type === "pointerup" && event.pointerType !== "pen") shape.to = point(event);
-      if (shape.tool === "text") { if (event.type === "pointerup") typeAt = shape.to; shape = undefined; activeDraftId = undefined; }
+      if (shape.tool === "text" || shape.tool === "table" || shape.tool === "paint") {
+        const open = shape.tool === "text" ? openText : shape.tool === "table" ? openTable : paintAt, where = shape.to;
+        if (event.type === "pointerup") typeAt = () => open(where);
+        shape = undefined; activeDraftId = undefined;
+      }
       else { active = buildShape(); if (!active.points.length) active = undefined; shape = undefined; painted = undefined; livePainted = undefined; }
     }
     else if (active && event.type === "pointerup" && event.pointerType !== "pen") {
@@ -329,7 +405,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     toolbar.removeAttribute("data-gesture-lock");
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     applyScheduledInk(); renderChrome(); syncInk();
-    if (typeAt) openEntry(typeAt);
+    typeAt?.();
   };
   // Context restoration resets both pixels and drawing state without changing
   // our draft/viewport keys. Reconstruct committed ink and any active gesture.

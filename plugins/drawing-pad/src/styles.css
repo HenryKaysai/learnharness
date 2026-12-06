@@ -12,6 +12,10 @@
 .drawing-pad-tools[data-gesture-lock] button:disabled { opacity: 1; }
 .drawing-pad-shapes { position: absolute; top: 48px; left: 0; z-index: 1; display: flex; gap: 6px; padding: 0 12px; pointer-events: none; }
 .drawing-pad-shapes > span { pointer-events: auto; }
+.drawing-pad-colors { position: absolute; top: 88px; left: 0; z-index: 1; display: flex; gap: 8px; padding: 0 14px; pointer-events: none; }
+.drawing-pad-colors button { pointer-events: auto; width: 22px; height: 22px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+.drawing-pad-colors button.selected { border-color: var(--foreground); }
+.drawing-pad-colors button:disabled { opacity: .5; cursor: default; }
 .drawing-pad-entry { position: absolute; z-index: 2; width: 120px; transform: translate(-50%, -50%); text-align: center; background: var(--background); color: var(--foreground); border: 1px solid var(--muted-foreground); border-radius: 6px; padding: 2px 6px; }
 .drawing-pad-viewport { position: absolute; inset: 0; min-width: 0; min-height: 0; overflow: hidden; }
 .drawing-pad-paper { position: absolute; inset: 0; overflow: hidden; }

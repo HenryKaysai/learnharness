@@ -10,11 +10,21 @@ export interface Stroke {
   link?: { from: Offset; to: Offset };
   /** Text centered on `at`. A pure label has `points` along its midline and no ink line. */
   label?: { text: string; at: Offset; line: boolean };
+  /** Grid with text cells; `points` is its outline, so only the border is erasable. */
+  table?: { at: Offset; widths: number[]; cells: string[][] };
+  /** Ink color overriding the pen color, and a translucent fill for closed shapes. */
+  color?: string;
+  fill?: string;
+  /** Rectangle, ellipse or triangle outline: can be filled. */
+  closed?: boolean;
+  /** An edited copy takes this stroke's place; Undo brings the original back. */
+  replaces?: Stroke;
 }
 type Offset = { x: number; y: number };
-export type ShapeTool = "vertex" | "edge" | "arrow" | "text";
+export type ShapeTool = "vertex" | "edge" | "arrow" | "text" | "table" | "rect" | "ellipse" | "triangle" | "paint";
 export type Tool = Stroke["tool"] | "hand" | ShapeTool;
 export const LABEL_SIZE = 20;
+export const ROW_HEIGHT = 32;
 /** Fixed advance per character, so bounds never depend on canvas text metrics. */
 export function labelWidth(text: string): number { return Math.max(1, [...text].length) * 12; }
 export function labelBounds(label: NonNullable<Stroke["label"]>): StrokeBounds {
@@ -104,6 +114,9 @@ function erase(visible: readonly Stroke[], eraser: Stroke): readonly Stroke[] {
 }
 const resolved = new WeakMap<readonly Stroke[], readonly Stroke[]>();
 let last: { history: readonly Stroke[]; visible: readonly Stroke[] } | undefined;
+function substitute(visible: readonly Stroke[], stroke: Stroke): Stroke[] {
+  return visible.includes(stroke.replaces!) ? visible.map(old => old === stroke.replaces ? stroke : old) : [...visible, stroke];
+}
 function extendsLast(history: readonly Stroke[]): boolean {
   if (!last || history.length !== last.history.length + 1) return false;
   for (let i = 0; i < last.history.length; i++) if (history[i] !== last.history[i]) return false;
@@ -117,12 +130,13 @@ export function visibleStrokes(history: readonly Stroke[]): readonly Stroke[] {
   if (!visible) {
     if (extendsLast(history)) {
       const stroke = history.at(-1)!;
-      visible = stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
+      visible = stroke.replaces ? substitute(last!.visible, stroke) : stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
     } else {
       // Both arrays `erase` can return here are owned by this loop.
       let replay: Stroke[] = [];
       for (const stroke of history) {
-        if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
+        if (stroke.replaces) replay = substitute(replay, stroke);
+        else if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
         else if (stroke.tool === "eraser") replay = erase(replay, stroke) as Stroke[];
       }
       visible = replay;
@@ -166,8 +180,29 @@ export function paintSegment(context: CanvasRenderingContext2D, a: Point, b: Poi
     context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); context.stroke();
   }
 }
+function paintTable(context: CanvasRenderingContext2D, table: NonNullable<Stroke["table"]>, color: string): void {
+  const { at, widths, cells } = table, width = widths.reduce((a, b) => a + b, 0), height = cells.length * ROW_HEIGHT;
+  context.globalCompositeOperation = "source-over";
+  context.strokeStyle = color; context.fillStyle = color; context.lineWidth = 1.5;
+  context.beginPath();
+  for (let r = 1, y = at.y + ROW_HEIGHT; r < cells.length; r++, y += ROW_HEIGHT) { context.moveTo(at.x, y); context.lineTo(at.x + width, y); }
+  for (let c = 1, x = at.x + widths[0]!; c < widths.length; x += widths[c]!, c++) { context.moveTo(x, at.y); context.lineTo(x, at.y + height); }
+  context.stroke();
+  context.font = `500 ${LABEL_SIZE - 2}px sans-serif`; context.textAlign = "center"; context.textBaseline = "middle";
+  cells.forEach((row, r) => {
+    let x = at.x;
+    row.forEach((text, c) => { if (text) context.fillText(text, x + widths[c]! / 2, at.y + (r + 0.5) * ROW_HEIGHT, widths[c]! - 6); x += widths[c]!; });
+  });
+}
 export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, color: string): void {
-  if (!stroke.label?.line) stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, color));
+  const ink = stroke.color ?? color;
+  if (stroke.fill) {
+    context.globalCompositeOperation = "source-over"; context.globalAlpha = 0.4; context.fillStyle = stroke.fill;
+    context.beginPath(); stroke.points.forEach((point, i) => i ? context.lineTo(point.x, point.y) : context.moveTo(point.x, point.y));
+    context.closePath(); context.fill(); context.globalAlpha = 1;
+  }
+  if (!stroke.label?.line) stroke.points.forEach((point, i) => paintSegment(context, stroke.points[Math.max(0, i - 1)]!, point, ink));
+  if (stroke.table) paintTable(context, stroke.table, ink);
   if (stroke.label) {
     context.globalCompositeOperation = "source-over";
     context.fillStyle = color;

@@ -1,6 +1,6 @@
 /** Graph shapes expressed as ordinary pen strokes, so undo, erase and export
  * need no second drawing model. */
-import { labelWidth, type Point, type Stroke } from "./strokes.ts";
+import { labelWidth, ROW_HEIGHT, strokeBounds, type Point, type Stroke } from "./strokes.ts";
 type Offset = { x: number; y: number };
 export const VERTEX_RADIUS = 22;
 const SNAP = 18;
@@ -77,4 +77,90 @@ export function connectorStroke(visible: readonly Stroke[], start: Offset, end: 
   });
   if (directed) points.push(...head(q, Math.atan2(q.y - (bend ? control.y : p.y), q.x - (bend ? control.x : p.x))));
   return { tool: "pen", points, ...(a && b ? { link: { from: { x: a.x, y: a.y }, to: { x: b.x, y: b.y } } } : {}) };
+}
+const MAX_SIDE = 30;
+const columnWidths = (cells: string[][]) => cells[0]!.map((_, c) => Math.max(40, ...cells.map(row => labelWidth(row[c]!) + 14)));
+export function tableStroke(corner: Offset, cells: string[][]): Stroke {
+  const widths = columnWidths(cells), right = corner.x + widths.reduce((a, b) => a + b, 0), bottom = corner.y + cells.length * ROW_HEIGHT;
+  const points = [at(corner.x, corner.y), at(right, corner.y), at(right, bottom), at(corner.x, bottom), at(corner.x, corner.y)];
+  return { tool: "pen", points, table: { at: { x: corner.x, y: corner.y }, widths, cells } };
+}
+/** "4x6" is rows by columns; two or more names make a matrix headed by them. */
+export function parseTable(text: string): string[][] | undefined {
+  const size = /^\s*(\d+)\s*[x×*]\s*(\d+)\s*$/i.exec(text);
+  if (size) {
+    const rows = Number(size[1]), columns = Number(size[2]);
+    if (!rows || !columns || rows > MAX_SIDE || columns > MAX_SIDE) return undefined;
+    return Array.from({ length: rows }, () => Array<string>(columns).fill(""));
+  }
+  const names = text.split(/[\s,;]+/).filter(Boolean);
+  if (names.length < 2 || names.length >= MAX_SIDE) return undefined;
+  return [["", ...names], ...names.map(name => [name, ...names.map(() => "")])];
+}
+export function cellAt(visible: readonly Stroke[], point: Offset): { table: Stroke; row: number; column: number } | undefined {
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const table = visible[i]!.table;
+    if (!table) continue;
+    const row = Math.floor((point.y - table.at.y) / ROW_HEIGHT);
+    let x = table.at.x;
+    const column = table.widths.findIndex(width => point.x >= x && point.x < (x += width));
+    if (column >= 0 && row >= 0 && row < table.cells.length) return { table: visible[i]!, row, column };
+  }
+  return undefined;
+}
+export function cellBox(stroke: Stroke, row: number, column: number): { x: number; y: number; width: number } {
+  const table = stroke.table!;
+  return { x: table.widths.slice(0, column).reduce((a, b) => a + b, table.at.x) + table.widths[column]! / 2,
+    y: table.at.y + (row + 0.5) * ROW_HEIGHT, width: table.widths[column]! };
+}
+export function withCell(stroke: Stroke, row: number, column: number, text: string): Stroke {
+  const cells = stroke.table!.cells.map(line => [...line]);
+  cells[row]![column] = text;
+  return { ...keepInk(tableStroke(stroke.table!.at, cells), stroke), replaces: stroke };
+}
+
+export const PALETTE = ["#ef4444", "#f59e0b", "#22c55e", "#3b82f6", "#a855f7"] as const;
+/** Rectangle, ellipse or triangle dragged from one corner of its box to the other. */
+export function geometricStroke(kind: "rect" | "ellipse" | "triangle", from: Offset, to: Offset): Stroke | undefined {
+  const left = Math.min(from.x, to.x), right = Math.max(from.x, to.x), top = Math.min(from.y, to.y), bottom = Math.max(from.y, to.y);
+  if (right - left < 10 || bottom - top < 10) return undefined;
+  const cx = (left + right) / 2, cy = (top + bottom) / 2;
+  const points = kind === "rect" ? [at(left, top), at(right, top), at(right, bottom), at(left, bottom), at(left, top)]
+    : kind === "triangle" ? [at(cx, top), at(right, bottom), at(left, bottom), at(cx, top)]
+    : Array.from({ length: 49 }, (_, i) => at(cx + (right - left) / 2 * Math.cos(i * Math.PI / 24), cy + (bottom - top) / 2 * Math.sin(i * Math.PI / 24)));
+  return { tool: "pen", points, closed: true };
+}
+function inside(points: readonly Point[], p: Offset): boolean {
+  let hit = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i]!, b = points[j]!;
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) hit = !hit;
+  }
+  return hit;
+}
+function nearLine(points: readonly Point[], p: Offset, reach: number): boolean {
+  return points.some((b, i) => {
+    const a = points[Math.max(0, i - 1)]!, dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
+    const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
+    return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= reach;
+  });
+}
+/** Topmost visible stroke under the point: inside a vertex or closed shape, or near a line. */
+export function paintTarget(visible: readonly Stroke[], p: Offset): Stroke | undefined {
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const stroke = visible[i]!, box = strokeBounds(stroke);
+    if (p.x < box.left - 8 || p.x > box.right + 8 || p.y < box.top - 8 || p.y > box.bottom + 8) continue;
+    if (stroke.vertex ? Math.hypot(p.x - stroke.vertex.x, p.y - stroke.vertex.y) <= stroke.vertex.radius + 6
+      : stroke.closed ? inside(stroke.points, p) || nearLine(stroke.points, p, 8)
+      : !stroke.table && stroke.points.length && nearLine(stroke.points, p, 10)) return stroke;
+  }
+  return undefined;
+}
+/** A recolored copy: vertices and closed shapes get fill and outline, lines just the ink. */
+export function recolored(stroke: Stroke, color: string): Stroke {
+  return { ...stroke, color, ...(stroke.vertex || stroke.closed ? { fill: color } : {}), replaces: stroke };
+}
+/** Carry color over to an edited copy of `old`. */
+export function keepInk(next: Stroke, old: Stroke): Stroke {
+  return { ...next, ...(old.color ? { color: old.color } : {}), ...(old.fill ? { fill: old.fill } : {}) };
 }

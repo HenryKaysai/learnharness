@@ -91,7 +91,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 A second toolbar row has Vertex (circle with the first free letter), Edge and Arrow
 (drag; ends snap to vertices, a drag within one vertex makes a loop, an opposite
 arrow bends aside) and Text (click to type a weight or note; clicking a vertex
-renames it). Shapes are ordinary pen strokes, so Undo, Eraser and export apply.
+renames it). Rectangle, Ellipse and Triangle: drag from one corner of the box to the opposite one. Paint: click a color swatch, then a vertex, a shape (filled) or a line (recolored); Undo restores the previous color. Table: click and type `4x6` (rows x columns) or names (`A B C`, an
+adjacency matrix); click a cell to fill it, Tab, Enter and arrows move, columns
+widen to fit, and erasing the outer border removes the whole table. Shapes are ordinary pen strokes, so Undo, Eraser and export apply.
 The vertex letter can be changed but vertices cannot be moved.
 
 The pad opens beside the page (`placement: "side"`), so the conversation, native

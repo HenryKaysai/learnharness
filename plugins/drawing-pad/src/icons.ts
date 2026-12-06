@@ -7,3 +7,7 @@ export const VERTEX = icon('<circle cx="12" cy="12" r="9"/><path d="m9 16 3-8 3 
 export const EDGE = icon('<circle cx="5" cy="19" r="3"/><circle cx="19" cy="5" r="3"/><path d="M7 17 17 7"/>');
 export const ARROW = icon('<path d="M5 19 19 5M9 5h10v10"/>');
 export const TEXT = icon('<path d="M5 7V4h14v3M12 4v16M9 20h6"/>');
+export const TABLE = icon('<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 10h18M3 15h18M9 4v16M15 4v16"/>');
+export const RECT = icon('<rect x="3" y="5" width="18" height="14" rx="1"/>');
+export const ELLIPSE = icon('<ellipse cx="12" cy="12" rx="9" ry="6"/>');
+export const TRIANGLE = icon('<path d="M12 4 21 20H3z"/>');
