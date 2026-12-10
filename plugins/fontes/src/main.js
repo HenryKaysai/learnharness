@@ -73,7 +73,7 @@ function mountLibrary(ctx, container, signal) {
 
 	function render() {
 		list.replaceChildren();
-		for (const group of ["Slides", "Provas e listas", "Guias", "Prompts"]) {
+		for (const group of [...new Set(files.map((file) => file.group))]) {
 			const items = files.filter((file) => file.group === group);
 			if (!items.length) continue;
 			list.append(el("h3", { textContent: group }));

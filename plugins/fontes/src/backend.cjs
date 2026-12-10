@@ -6,8 +6,6 @@ const os = require("node:os");
 const { execFile, spawn } = require("node:child_process");
 
 const DEFAULT_ROOT = path.join(os.homedir(), "Desktop", "PAA1");
-const SOURCES = ["material/PAA1-slides/pdf", "material/PAA1-slides/prova1", "material/PAA1-slides/prova2",
-	"material/PAA1-slides/lista1-frederico.pdf", "guia-exame/modulos", "guia-exame/prompts", "guia-exame/00-PLANO-reta-final.md", "guia-exame/00-PLANO.md", "guia-exame/lista-do-professor.md"];
 const EXTENSIONS = new Set([".pdf", ".md", ".txt"]);
 const MAX_TEXT = 512 * 1024;
 
@@ -16,12 +14,8 @@ const run = (command, args) => new Promise((resolve, reject) => {
 		(error, stdout) => error ? reject(new Error(`${command} falhou: ${error.message}`)) : resolve(stdout));
 });
 
-function groupOf(relative) {
-	if (relative.includes("/prova") || relative.includes("lista1") || relative.includes("lista-do-professor")) return "Provas e listas";
-	if (relative.includes("/pdf/")) return "Slides";
-	if (relative.includes("/prompts/")) return "Prompts";
-	return "Guias";
-}
+// Grupo = subpasta onde o arquivo está (caminho relativo); arquivos na raiz ficam no grupo com o nome da pasta.
+const groupOf = (relative, base) => path.dirname(relative) === "." ? path.basename(base) : path.dirname(relative);
 
 function createLibrary(dataDirectory) {
 	const configFile = path.join(dataDirectory, "config.json");
@@ -37,14 +31,15 @@ function createLibrary(dataDirectory) {
 			const full = path.join(base, relative);
 			let stat;
 			try { stat = fs.lstatSync(full); } catch { return; }
+			if (relative.toLowerCase().includes("gabarito")) return;
 			if (stat.isDirectory()) {
-				for (const name of fs.readdirSync(full)) if (!name.startsWith(".")) add(`${relative}/${name}`);
+				for (const name of fs.readdirSync(full)) if (!name.startsWith(".") && name !== "node_modules") add(relative ? `${relative}/${name}` : name);
 			} else if (stat.isFile() && EXTENSIONS.has(path.extname(full).toLowerCase())) {
-				files.push({ id: relative, name: path.basename(relative), group: groupOf(relative), path: full });
+				files.push({ id: relative, name: path.basename(relative), group: groupOf(relative, base), path: full });
 			}
 		};
-		SOURCES.forEach(add);
-		files.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name, "pt", { numeric: true }));
+		add("");
+		files.sort((a, b) => a.group.localeCompare(b.group, "pt", { numeric: true }) || a.name.localeCompare(b.name, "pt", { numeric: true }));
 		return { root: base, files };
 	}
 
