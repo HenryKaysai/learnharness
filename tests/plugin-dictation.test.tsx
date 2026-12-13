@@ -34,6 +34,7 @@ class AudioGraph {
 	destination = {};
 	audioWorklet = { addModule: async () => {} };
 	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+	createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
 }
 class Worklet { port = {}; connect() {} disconnect() {} }
 let dispose: (() => Promise<void>) | undefined;

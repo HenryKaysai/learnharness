@@ -7,6 +7,8 @@ import { Hint } from "@/components/ui/hint";
 import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { DictationLanguageChip } from "@/components/dictation-language";
+import { DictationMicSettings } from "@/components/dictation-mic-settings";
+import { getMicSettings, micConstraints, subscribeMicSettings } from "@/components/dictation-mic";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -338,7 +340,12 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
 
-export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export interface DictationDestination {
+	id: string;
+	append: (text: string) => void | Promise<void>;
+	/** Optional live view for this run (same contract as useDictation's `live`). */
+	live?: (text: string | null) => void;
+}
 
 export type Dictation = {
 	phase: DictationPhase;
@@ -437,6 +444,8 @@ export function useDictation({ append, live, destination = "primary", disabled =
 	const streamRef = useRef<MediaStream | null>(null);
 	/** Per-run graph nodes — the CONTEXT outlives runs (mitigation C). */
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+	const gainRef = useRef<GainNode | null>(null);
+	const gainOffRef = useRef<(() => void) | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
 	/** Frames captured before the socket is OPEN (mitigation A): flushed in
 	 *  order on open; capped at 256 frames (≈32s) with the oldest dropped;
@@ -468,7 +477,7 @@ export function useDictation({ append, live, destination = "primary", disabled =
 	const emitLive = useCallback(() => {
 		if (!liveOnRef.current) return;
 		const text = [...bufferRef.current, interimRef.current].filter(Boolean).join(" ");
-		liveRef.current?.(text || null);
+		(destinationRef.current?.live ?? liveRef.current)?.(text || null);
 	}, []);
 
 	/** Flush into this run's fixed destination. Called exactly once at cleanup; the
@@ -490,7 +499,7 @@ export function useDictation({ append, live, destination = "primary", disabled =
 		}
 		interimRef.current = "";
 		// A run that ends without text puts the field back to its base.
-		if (liveOnRef.current && bufferRef.current.length === 0) liveRef.current?.(null);
+		if (liveOnRef.current && bufferRef.current.length === 0) (destinationRef.current?.live ?? liveRef.current)?.(null);
 		liveOnRef.current = false;
 		// A second cleanup (cancel/dispose) cannot turn an unfinished async
 		// append into a successful finish: that would send the old draft.
@@ -515,6 +524,10 @@ export function useDictation({ append, live, destination = "primary", disabled =
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
 		sourceRef.current = null;
+		gainOffRef.current?.();
+		gainOffRef.current = null;
+		gainRef.current?.disconnect();
+		gainRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 		// The AudioContext is app-lifetime (mitigation C) — nodes die, it stays.
@@ -661,7 +674,7 @@ export function useDictation({ append, live, destination = "primary", disabled =
 		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
 		destinationRef.current = target;
 		// Live only into the main composer: not a question dock, not a side destination.
-		liveOnRef.current = !destination && !(primary && questionTarget) && !!liveRef.current;
+		liveOnRef.current = destination ? !!destination.live : !(primary && questionTarget) && !!liveRef.current;
 		interimRef.current = "";
 		setDestinationId(target.id);
 		recordingOwner = owner;
@@ -703,7 +716,7 @@ export function useDictation({ append, live, destination = "primary", disabled =
 		const tokenPromise = useLocal ? Promise.resolve("") : warmTokens.mint();
 		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
-			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+			audio: micConstraints(getMicSettings()),
 		});
 		let stream: MediaStream;
 		try {
@@ -749,7 +762,13 @@ export function useDictation({ append, live, destination = "primary", disabled =
 			};
 			const source = ctx.createMediaStreamSource(stream);
 			sourceRef.current = source;
-			source.connect(worklet);
+			// Software volume (per-computer setting), followed live by the slider.
+			const gainNode = ctx.createGain();
+			gainNode.gain.value = getMicSettings().gain;
+			gainRef.current = gainNode;
+			gainOffRef.current = subscribeMicSettings((m) => { gainNode.gain.value = m.gain; });
+			source.connect(gainNode);
+			gainNode.connect(worklet);
 			// Pull the graph with silence out (the worklet writes no output) —
 			// an unconnected worklet node is never clocked.
 			worklet.connect(ctx.destination);
@@ -799,6 +818,10 @@ export function useDictation({ append, live, destination = "primary", disabled =
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
 		sourceRef.current = null;
+		gainOffRef.current?.();
+		gainOffRef.current = null;
+		gainRef.current?.disconnect();
+		gainRef.current = null;
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 
@@ -1003,6 +1026,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					</button>
 				</Hint>
 				<DictationLanguageChip />
+				<DictationMicSettings dictation={dictation} />
 			</div>
 		);
 	}
@@ -1032,6 +1056,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					/>
 				))}
 			</div>
+			<DictationMicSettings dictation={dictation} />
 		</div>
 	);
 }

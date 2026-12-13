@@ -26,7 +26,8 @@ class Socket extends EventTarget {
 	end() { this.close(); this.dispatchEvent(Object.assign(new Event("close"), { code: 1000 })); }
 	final(text: string) { this.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify({ type: "Results", is_final: true, channel: { alternatives: [{ transcript: text }] } }) })); }
 }
-class AudioGraph { state = "running"; destination = {}; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect() {}, disconnect() {} }; } }
+class AudioGraph { state = "running"; destination = {}; audioWorklet = { addModule: async () => {} }; createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+	createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; } }
 class Worklet { port = {}; connect() {} disconnect() {} }
 let cleanup: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
