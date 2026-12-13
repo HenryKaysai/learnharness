@@ -6,6 +6,7 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { deepgramListenUrl, type DictationLanguage } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { DictationLanguageChip } from "@/components/dictation-language";
 import { setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 export { isDictationActive } from "@/components/dictation-state";
@@ -975,31 +976,34 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 
 	if (!active) {
 		return (
-			<Hint
-				// The error line truncates in the button; its tooltip reveals it.
-				label={error ?? "Dictate"}
-				action={error ? undefined : "toggle-dictation"}
-				side="top"
-			>
-				<button
-					type="button"
-					onClick={() => {
-						if (keyless) {
-							clearError();
-							openSettings("keys", DEEPGRAM_KEY_ID);
-						} else {
-							toggle();
-						}
-					}}
-					disabled={disabled || blocked}
-					aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
-					data-testid="dictation-toggle"
-					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"
+			<div className="flex w-full min-w-0 items-center gap-1.5">
+				<Hint
+					// The error line truncates in the button; its tooltip reveals it.
+					label={error ?? "Dictate"}
+					action={error ? undefined : "toggle-dictation"}
+					side="top"
 				>
-					<MicIcon className="size-3.5" />
-					<span className="max-w-full truncate">{error ?? "Dictate"}</span>
-				</button>
-			</Hint>
+					<button
+						type="button"
+						onClick={() => {
+							if (keyless) {
+								clearError();
+								openSettings("keys", DEEPGRAM_KEY_ID);
+							} else {
+								toggle();
+							}
+						}}
+						disabled={disabled || blocked}
+						aria-label={error ? `Dictation failed: ${error}` : "Start dictation"}
+						data-testid="dictation-toggle"
+						className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"
+					>
+						<MicIcon className="size-3.5" />
+						<span className="max-w-full truncate">{error ?? "Dictate"}</span>
+					</button>
+				</Hint>
+				<DictationLanguageChip />
+			</div>
 		);
 	}
 

@@ -2,7 +2,7 @@
 """Local dictation worker: faster-whisper over a stdin/stdout pipe.
 
 Started on demand by src/server/local-stt.ts and kept warm. Protocol, per request:
-  stdin : one JSON line {"id": str, "language": str|null, "bytes": int}\n
+  stdin : one JSON line {"id": str, "language": str|null, "prompt": str|null, "bytes": int}\n
           followed by exactly `bytes` bytes of 16 kHz mono signed 16-bit PCM
   stdout: one JSON line {"id": str, "text": str} or {"id": str, "error": str}
 The first stdout line is {"ready": true, "device": ...} once the model is loaded.
@@ -25,7 +25,7 @@ def load():
         return WhisperModel(MODEL, device="cpu", compute_type="int8"), "cpu"
 
 
-def transcribe(model, pcm: bytes, language):
+def transcribe(model, pcm: bytes, language, prompt=None):
     audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
     segments, _ = model.transcribe(
         audio,
@@ -33,6 +33,7 @@ def transcribe(model, pcm: bytes, language):
         beam_size=5,
         vad_filter=True,
         condition_on_previous_text=False,
+        initial_prompt=prompt or None,
     )
     return " ".join(s.text.strip() for s in segments).strip()
 
@@ -51,12 +52,12 @@ def main():
         pcm = stdin.read(req["bytes"])
         try:
             try:
-                text = transcribe(model, pcm, req.get("language"))
+                text = transcribe(model, pcm, req.get("language"), req.get("prompt"))
             except Exception as exc:
                 # CUDA out of memory (shared GPU): reload on CPU once and retry.
                 if device == "cuda" and ("out of memory" in str(exc).lower() or "cuda" in str(exc).lower()):
                     model, device = WhisperModel(MODEL, device="cpu", compute_type="int8"), "cpu"
-                    text = transcribe(model, pcm, req.get("language"))
+                    text = transcribe(model, pcm, req.get("language"), req.get("prompt"))
                 else:
                     raise
             out.write(json.dumps({"id": req["id"], "text": text}) + "\n")

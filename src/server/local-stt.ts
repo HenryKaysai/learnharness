@@ -90,6 +90,20 @@ export function warmLocalStt(): void {
 	if (localSttAvailable()) void worker().ready.catch(() => {});
 }
 
+/**
+ * A short opening sentence in the dictation language. Whisper continues "in the
+ * voice" of its prompt, which keeps short or musical-sounding audio in the
+ * chosen language instead of drifting into English lyrics. Deliberately
+ * neutral (no topic), so it does not colour what is transcribed.
+ */
+const LANGUAGE_PROMPTS: Record<string, string> = {
+	pt: "Transcrição de uma fala em português do Brasil, com pontuação e acentuação corretas.",
+	en: "Transcription of speech in English, with correct punctuation.",
+};
+export function languagePrompt(language: string | null): string | null {
+	return (language && LANGUAGE_PROMPTS[language]) || null;
+}
+
 let nextId = 0;
 
 /** Transcribe 16 kHz mono signed 16-bit PCM. Requests run one at a time. */
@@ -107,7 +121,7 @@ export function transcribeLocal(pcm: Buffer, language: string | null): Promise<s
 				resolve: (text) => { clearTimeout(timer); resolve(text); },
 				reject: (error) => { clearTimeout(timer); reject(error); },
 			});
-			w.child.stdin.write(JSON.stringify({ id, language, bytes: pcm.length }) + "\n");
+			w.child.stdin.write(JSON.stringify({ id, language, prompt: languagePrompt(language), bytes: pcm.length }) + "\n");
 			w.child.stdin.write(pcm);
 		});
 	};

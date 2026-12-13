@@ -102,3 +102,26 @@ function DictationLanguagePicker({ preference, disabled }: {
 		</MenuShell>}
 	</>;
 }
+
+/** Quick PT/EN switch beside the Dictate button. Cycles pt-BR ⇄ en and saves the
+ *  same preference as Settings (any other language jumps to pt-BR first). */
+export function DictationLanguageChip() {
+	const { language, saving, error, load, save } = useDictationLanguage();
+	const active = useDictationActive();
+	useEffect(() => { if (language === undefined) void load().catch(() => {}); }, [language, load]);
+	const short = language === undefined ? "··" : (language.split("-")[0] ?? language).toUpperCase();
+	const next: DictationLanguage = language?.startsWith("pt") ? "en" : "pt-BR";
+	const label = DICTATION_LANGUAGES.find((item) => item.code === language)?.label ?? "—";
+	return <Hint label={error ?? `Dictation language: ${label} (click for ${next === "en" ? "English" : "Português"})`} side="top">
+		<button
+			type="button"
+			data-testid="dictation-language-chip"
+			aria-label={`Dictation language: ${label}. Switch to ${next === "en" ? "English" : "Português"}`}
+			disabled={active || saving || language === undefined}
+			onClick={() => { void save(next); }}
+			className="flex h-7 shrink-0 items-center justify-center rounded-md border border-border/50 bg-card/50 px-2 text-xs font-medium text-muted-foreground/80 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground disabled:opacity-50"
+		>
+			{short}
+		</button>
+	</Hint>;
+}
