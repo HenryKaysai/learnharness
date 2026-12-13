@@ -12,7 +12,7 @@
 
 # Este fork (HenryKaysai/learnharness)
 
-Fork pessoal do [LearnHarness](https://github.com/amosblomqvist/learnharness) para estudar em dois computadores (casa e trabalho). As mudanças abaixo estão na branch `grafo-por-area`. O restante deste README é o original do projeto.
+Fork pessoal do [LearnHarness](https://github.com/amosblomqvist/learnharness) para estudar em dois computadores (casa e trabalho). As mudanças abaixo estão na branch `main` do fork. O restante deste README é o original do projeto.
 
 - [O que há de novo](#o-que-há-de-novo)
 - [Como iniciar o app](#como-iniciar-o-app)
@@ -155,7 +155,6 @@ Terminal=false
    git clone git@github.com:HenryKaysai/learnharness.git
    git clone git@github.com:HenryKaysai/learnharness-dados.git
    cd learnharness
-   git checkout grafo-por-area
    npm ci && npm run plugins:setup
    ```
 
