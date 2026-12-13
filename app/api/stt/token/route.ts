@@ -25,11 +25,22 @@ export async function GET() {
 	}
 
 	try {
-		const res = await fetch("https://api.deepgram.com/v1/auth/grant", {
+		// A stalled connection used to hang the mic button for tens of seconds
+		// (seen live: 10 s, 76 s). Bound each attempt and retry once on a
+		// network failure/timeout; HTTP errors (bad key, no permission) are
+		// real answers and are never retried.
+		const grant = () => fetch("https://api.deepgram.com/v1/auth/grant", {
 			method: "POST",
 			headers: { Authorization: `Token ${key}`, "Content-Type": "application/json" },
 			body: JSON.stringify({ ttl_seconds: 300 }),
+			signal: AbortSignal.timeout(5000),
 		});
+		let res: Response;
+		try {
+			res = await grant();
+		} catch {
+			res = await grant();
+		}
 		if (!res.ok) {
 			const detail = await res.text();
 			return Response.json(
