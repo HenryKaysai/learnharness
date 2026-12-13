@@ -951,10 +951,24 @@ export function Chat({
 		];
 	}, []);
 	useFieldCycle(cycleChatFields);
+	/** Text before the current dictation run (live view is base + provisional). */
+	const liveBaseRef = useRef<string | null>(null);
 	const recording = useDictation({
 		// Ref-first (see textRef): the join is computed from the mirror so a
 		// send resuming after `await finish()` reads the dictated tail.
-		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
+		append: (t) => {
+			// The final text replaces the live view: join onto the pre-dictation base.
+			const base = liveBaseRef.current ?? textRef.current;
+			liveBaseRef.current = null;
+			if (!pluginOwnsDock) applyText(joinDictation(base, t));
+		},
+		live: (t) => {
+			if (pluginOwnsDock) return;
+			if (liveBaseRef.current === null) liveBaseRef.current = textRef.current;
+			const base = liveBaseRef.current;
+			if (t === null) liveBaseRef.current = null;
+			applyText(t ? joinDictation(base, t) : base);
+		},
 		disabled: pluginOwnsDock && !pluginMicAvailable,
 	});
 	const dictation: Dictation = { ...recording,
