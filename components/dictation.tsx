@@ -198,6 +198,33 @@ export function createWarmMinter(
 
 const warmTokens = createWarmMinter(mintFreshToken);
 
+/** Local transcription (faster-whisper, src/server/local-stt.ts) replaces the
+ *  Deepgram stream when the server reports it available. The probe is cached
+ *  for the page's life; any failure means "not available" → Deepgram path. */
+let localProbe: Promise<boolean> | null = null;
+function localSttAvailable(): Promise<boolean> {
+	localProbe ??= fetch("/api/stt/local")
+		.then(async (res) => res.ok && ((await res.json()) as { available?: boolean }).available === true)
+		.catch(() => false);
+	return localProbe;
+}
+
+/** One 16 kHz mono PCM16 buffer from the captured worklet frames. */
+function joinPcm(frames: ArrayBuffer[]): Uint8Array {
+	const out = new Uint8Array(frames.reduce((n, f) => n + f.byteLength, 0));
+	let at = 0;
+	for (const frame of frames) {
+		// The worklet posts Int16Array frames (typed as ArrayBuffer here);
+		// copy their BYTES — new Uint8Array(int16Array) would copy values.
+		const bytes = ArrayBuffer.isView(frame)
+			? new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength)
+			: new Uint8Array(frame);
+		out.set(bytes, at);
+		at += bytes.byteLength;
+	}
+	return out;
+}
+
 /* Persistent capture graph (mitigation C, owner 2026-09-27): one
  * app-lifetime AudioContext + a module-load memo. Created under the
  * click gesture (autoplay policy) and NEVER closed — per-run nodes
@@ -383,6 +410,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 	 *  order on open; capped at 256 frames (≈32s) with the oldest dropped;
 	 *  cleared at teardown so a dead run's audio can't leak into the next. */
 	const pendingRef = useRef<ArrayBuffer[]>([]);
+	/** Local mode: every captured frame of this run (sent once, at stop). */
+	const localFramesRef = useRef<ArrayBuffer[] | null>(null);
+	const localAbortRef = useRef<AbortController | null>(null);
 	const genRef = useRef(0); // stale-handler guard (dictate pattern)
 	const safetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const reconnectsRef = useRef(0);
@@ -424,6 +454,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 			safetyRef.current = null;
 		}
 		pendingRef.current = [];
+		localFramesRef.current = null;
+		localAbortRef.current?.abort();
+		localAbortRef.current = null;
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = null;
 		sourceRef.current?.disconnect();
@@ -566,7 +599,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 		// the token runs concurrently with it. 127.0.0.1 is a secure
 		// context, so getUserMedia works without TLS; macOS TCC prompts on
 		// first use.
-		const tokenPromise = warmTokens.mint();
+		const useLocal = await localSttAvailable();
+		if (gen !== genRef.current) return;
+		localFramesRef.current = useLocal ? [] : null;
+		const tokenPromise = useLocal ? Promise.resolve("") : warmTokens.mint();
 		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
 			audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -595,6 +631,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
 				} else if (msg.type === "audio") {
+					if (localFramesRef.current) {
+						localFramesRef.current.push(msg.buffer!);
+						return;
+					}
 					const ws = wsRef.current;
 					if (ws && ws.readyState === WebSocket.OPEN) ws.send(msg.buffer!);
 					// Mitigation A: not OPEN yet (handshake or reconnect gap) —
@@ -634,6 +674,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 			return;
 		}
 		if (gen !== genRef.current) return;
+		if (localFramesRef.current) {
+			setPhase("recording"); // nothing to handshake: audio is kept until stop
+			return;
+		}
 		// Mitigation B: the handshake fires the moment the graph is live,
 		// overlapping any remaining token wait — mic-gated, never before it.
 		openSocket(gen, token, language);
@@ -653,6 +697,34 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 
+		const localFrames = localFramesRef.current;
+		if (localFrames) {
+			// Local mode: one request with the whole recording, then deliver.
+			const abort = new AbortController();
+			localAbortRef.current = abort;
+			const pcm = joinPcm(localFrames);
+			localFramesRef.current = null;
+			void (async () => {
+				try {
+					const language = await getLanguage();
+					const res = await fetch(`/api/stt/transcribe?language=${encodeURIComponent(language)}`, {
+						method: "POST",
+						headers: { "Content-Type": "application/octet-stream" },
+						body: pcm as BodyInit,
+						signal: abort.signal,
+					});
+					const data = (await res.json()) as { text?: string; message?: string };
+					if (gen !== genRef.current) return;
+					if (!res.ok) throw new Error(data.message ?? `transcription ${res.status}`);
+					if (data.text?.trim()) bufferRef.current.push(data.text.trim());
+				} catch (e) {
+					if (gen !== genRef.current || abort.signal.aborted) return;
+					setError(e instanceof Error ? e.message : "Local transcription failed");
+				}
+				if (gen === genRef.current) cleanup();
+			})();
+			return;
+		}
 		const ws = wsRef.current;
 		if (ws && ws.readyState === WebSocket.OPEN) {
 			try {
@@ -669,7 +741,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} else {
 			cleanup();
 		}
-	}, [cleanup, setPhase]);
+	}, [cleanup, getLanguage, setPhase]);
 
 	const cancel = useCallback(() => {
 		if (phaseRef.current === "idle") return;
