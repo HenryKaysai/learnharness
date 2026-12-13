@@ -209,7 +209,26 @@ function localSttAvailable(): Promise<boolean> {
 	return localProbe;
 }
 
+/** Local live tuning: re-transcribe the open segment every tick; a pause of
+ *  LOCAL_PAUSE_MS (or LOCAL_MAX_SEG_MS of speech) closes it for good. */
+const LOCAL_TICK_MS = 1500;
+const LOCAL_PAUSE_MS = 1000;
+const LOCAL_MAX_SEG_MS = 25_000;
+const LOCAL_SPEECH_RMS = 0.012;
+
 /** One 16 kHz mono PCM16 buffer from the captured worklet frames. */
+async function transcribeFrames(frames: ArrayBuffer[], language: string, signal: AbortSignal): Promise<string> {
+	const res = await fetch(`/api/stt/transcribe?language=${encodeURIComponent(language)}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/octet-stream" },
+		body: joinPcm(frames) as BodyInit,
+		signal,
+	});
+	const data = (await res.json()) as { text?: string; message?: string };
+	if (!res.ok) throw new Error(data.message ?? `transcription ${res.status}`);
+	return data.text?.trim() ?? "";
+}
+
 function joinPcm(frames: ArrayBuffer[]): Uint8Array {
 	const out = new Uint8Array(frames.reduce((n, f) => n + f.byteLength, 0));
 	let at = 0;
@@ -364,8 +383,14 @@ export type Dictation = {
  * Explicit plugin controllers never claim the primary target or finisher;
  * their asynchronous transcript delivery is part of finishing.
  */
-export function useDictation({ append, destination = "primary", disabled = false }: {
+export function useDictation({ append, live, destination = "primary", disabled = false }: {
 	append: (text: string) => void;
+	/** Optional live view (main composer only): called with the running transcript
+	 *  (finals + provisional) while recording, and with null when a run ends without
+	 *  text. The final `append(text)` then REPLACES that view — the page keeps the
+	 *  pre-dictation text as its base, so nothing is duplicated. Runs aimed at a
+	 *  question dock or an explicit side destination never use it. */
+	live?: (text: string | null) => void;
 	/** Explicit destinations never register or consult the core primary target. */
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
@@ -389,6 +414,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	/** Fresh fallback for the next start; a live run retains its own target. */
 	const appendRef = useRef(append);
 	appendRef.current = append;
+	const liveRef = useRef(live);
+	liveRef.current = live;
+	/** This run writes into the main composer live (decided at start). */
+	const liveOnRef = useRef(false);
+	/** The provisional (not yet final) tail of the transcript. */
+	const interimRef = useRef("");
 	useEffect(() => {
 		if (!primary) return;
 		const target = (text: string) => appendRef.current(text);
@@ -413,6 +444,14 @@ export function useDictation({ append, destination = "primary", disabled = false
 	/** Local mode: every captured frame of this run (sent once, at stop). */
 	const localFramesRef = useRef<ArrayBuffer[] | null>(null);
 	const localAbortRef = useRef<AbortController | null>(null);
+	/** Local live state: frames before `localStartRef` are closed (their text is
+	 *  in bufferRef); the open segment is re-transcribed on every tick. */
+	const localStartRef = useRef(0);
+	const localBusyRef = useRef(false);
+	const localTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const lastSpeechRef = useRef(0);
+	const segSpeechRef = useRef(false);
+	const segStartRef = useRef(0);
 	const genRef = useRef(0); // stale-handler guard (dictate pattern)
 	const safetyRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const reconnectsRef = useRef(0);
@@ -424,6 +463,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
 	const appendFailureRef = useRef<{ error: unknown } | null>(null);
 	const appendPendingRef = useRef(false);
+
+	const emitLive = useCallback(() => {
+		if (!liveOnRef.current) return;
+		const text = [...bufferRef.current, interimRef.current].filter(Boolean).join(" ");
+		liveRef.current?.(text || null);
+	}, []);
 
 	/** Flush into this run's fixed destination. Called exactly once at cleanup; the
 	 *  buffer clears itself so double-cleanup is a no-op. */
@@ -438,6 +483,14 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const cleanup = useCallback((warmNext = true) => {
 		const endGen = ++genRef.current;
 		let appended: unknown;
+		if (localTimerRef.current) {
+			clearInterval(localTimerRef.current);
+			localTimerRef.current = null;
+		}
+		interimRef.current = "";
+		// A run that ends without text puts the field back to its base.
+		if (liveOnRef.current && bufferRef.current.length === 0) liveRef.current?.(null);
+		liveOnRef.current = false;
 		// A second cleanup (cancel/dispose) cannot turn an unfinished async
 		// append into a successful finish: that would send the old draft.
 		let failure: { error: unknown } | null = appendPendingRef.current
@@ -529,7 +582,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 					// Only finals stream (interim_results=false). DEFERRED (owner
 					// round 2): they buffer here and reach the input once, at
 					// teardown — the meter is the only live feedback.
-					if (msg.is_final && text) bufferRef.current.push(text);
+					if (msg.is_final) {
+						if (text) bufferRef.current.push(text);
+						interimRef.current = "";
+					} else interimRef.current = text ?? "";
+					emitLive();
 				}
 			});
 			ws.addEventListener("close", (ev) => {
@@ -563,6 +620,37 @@ export function useDictation({ append, destination = "primary", disabled = false
 		[cleanup, setPhase],
 	);
 
+	/** One local live step: transcribe the open segment; show it as provisional,
+	 *  or (pause / max length / final) commit it. Ticks never overlap. */
+	const localTick = useCallback(async (gen: number, language: string, final: boolean) => {
+		const frames = localFramesRef.current;
+		const signal = localAbortRef.current?.signal;
+		if (!frames || !signal || gen !== genRef.current) return;
+		if (localBusyRef.current) return;
+		const open = frames.slice(localStartRef.current);
+		if (open.length === 0 || (!final && !segSpeechRef.current)) return;
+		const now = Date.now();
+		const closing = final || now - lastSpeechRef.current >= LOCAL_PAUSE_MS || now - segStartRef.current >= LOCAL_MAX_SEG_MS;
+		const end = frames.length;
+		localBusyRef.current = true;
+		try {
+			const text = await transcribeFrames(open, language, signal);
+			if (gen !== genRef.current) return;
+			if (closing) {
+				if (text) bufferRef.current.push(text);
+				interimRef.current = "";
+				localStartRef.current = end;
+				segSpeechRef.current = false;
+				segStartRef.current = Date.now();
+			} else interimRef.current = text;
+			emitLive();
+		} catch (e) {
+			if (final) throw e; // the stop path reports it
+		} finally {
+			localBusyRef.current = false;
+		}
+	}, [emitLive]);
+
 	const start = useCallback(async (destination?: DictationDestination) => {
 		if (disabledRef.current || phaseRef.current !== "idle") return;
 		if (recordingOwner !== null && recordingOwner !== owner) {
@@ -571,6 +659,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
 		destinationRef.current = target;
+		// Live only into the main composer: not a question dock, not a side destination.
+		liveOnRef.current = !destination && !(primary && questionTarget) && !!liveRef.current;
+		interimRef.current = "";
 		setDestinationId(target.id);
 		recordingOwner = owner;
 		recordingTarget = target.append;
@@ -602,6 +693,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const useLocal = await localSttAvailable();
 		if (gen !== genRef.current) return;
 		localFramesRef.current = useLocal ? [] : null;
+		localAbortRef.current = useLocal ? new AbortController() : null;
+		localStartRef.current = 0;
+		localBusyRef.current = false;
+		segSpeechRef.current = false;
+		lastSpeechRef.current = Date.now();
+		segStartRef.current = Date.now();
 		const tokenPromise = useLocal ? Promise.resolve("") : warmTokens.mint();
 		tokenPromise.catch(() => {}); // surfaced below; no unhandled rejection
 		const micPromise = navigator.mediaDevices.getUserMedia({
@@ -630,6 +727,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 				const msg = e.data as { type: string; rms?: number; buffer?: ArrayBuffer };
 				if (msg.type === "level") {
 					levelRef.current = msg.rms ?? 0; // never reset to zero (dictate pattern)
+					if ((msg.rms ?? 0) > LOCAL_SPEECH_RMS) {
+						lastSpeechRef.current = Date.now();
+						segSpeechRef.current = true;
+					}
 				} else if (msg.type === "audio") {
 					if (localFramesRef.current) {
 						localFramesRef.current.push(msg.buffer!);
@@ -676,12 +777,15 @@ export function useDictation({ append, destination = "primary", disabled = false
 		if (gen !== genRef.current) return;
 		if (localFramesRef.current) {
 			setPhase("recording"); // nothing to handshake: audio is kept until stop
+			if (liveOnRef.current) {
+				localTimerRef.current = setInterval(() => void localTick(gen, language, false), LOCAL_TICK_MS);
+			}
 			return;
 		}
 		// Mitigation B: the handshake fires the moment the graph is live,
 		// overlapping any remaining token wait — mic-gated, never before it.
 		openSocket(gen, token, language);
-	}, [openSocket, cleanup, getLanguage, owner, primary, setPhase]);
+	}, [openSocket, cleanup, getLanguage, localTick, owner, primary, setPhase]);
 
 	const stop = useCallback(() => {
 		const gen = genRef.current;
@@ -697,28 +801,20 @@ export function useDictation({ append, destination = "primary", disabled = false
 		workletRef.current?.disconnect();
 		workletRef.current = null;
 
-		const localFrames = localFramesRef.current;
-		if (localFrames) {
-			// Local mode: one request with the whole recording, then deliver.
-			const abort = new AbortController();
-			localAbortRef.current = abort;
-			const pcm = joinPcm(localFrames);
-			localFramesRef.current = null;
+		if (localFramesRef.current) {
+			// Local mode: stop ticking, let an in-flight step finish, then close
+			// the open segment and deliver.
+			if (localTimerRef.current) {
+				clearInterval(localTimerRef.current);
+				localTimerRef.current = null;
+			}
 			void (async () => {
 				try {
 					const language = await getLanguage();
-					const res = await fetch(`/api/stt/transcribe?language=${encodeURIComponent(language)}`, {
-						method: "POST",
-						headers: { "Content-Type": "application/octet-stream" },
-						body: pcm as BodyInit,
-						signal: abort.signal,
-					});
-					const data = (await res.json()) as { text?: string; message?: string };
-					if (gen !== genRef.current) return;
-					if (!res.ok) throw new Error(data.message ?? `transcription ${res.status}`);
-					if (data.text?.trim()) bufferRef.current.push(data.text.trim());
+					while (localBusyRef.current && gen === genRef.current) await new Promise((r) => setTimeout(r, 40));
+					await localTick(gen, language, true);
 				} catch (e) {
-					if (gen !== genRef.current || abort.signal.aborted) return;
+					if (gen !== genRef.current) return;
 					setError(e instanceof Error ? e.message : "Local transcription failed");
 				}
 				if (gen === genRef.current) cleanup();
@@ -741,7 +837,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} else {
 			cleanup();
 		}
-	}, [cleanup, getLanguage, setPhase]);
+	}, [cleanup, getLanguage, localTick, setPhase]);
 
 	const cancel = useCallback(() => {
 		if (phaseRef.current === "idle") return;

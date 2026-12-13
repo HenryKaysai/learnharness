@@ -59,11 +59,22 @@ export function Home({
 	const [setupOpen, setSetupOpen] = useState(false);
 	// Voice dictation (STT wave, 2026-09-17): finals append at the end of the
 	// topic draft; the strip lives in the stats bar's middle slot.
+	/** Text before the current dictation run (live view is base + provisional). */
+	const liveBaseRef = useRef<string | null>(null);
 	const dictation = useDictation({
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
 		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
+			// The final text replaces the live view: join onto the pre-dictation base.
+			const v = joinDictation(liveBaseRef.current ?? topicRef.current, t);
+			liveBaseRef.current = null;
+			topicRef.current = v;
+			setTopic(v);
+		},
+		live: (t) => {
+			if (liveBaseRef.current === null) liveBaseRef.current = topicRef.current;
+			const v = t ? joinDictation(liveBaseRef.current, t) : liveBaseRef.current;
+			if (t === null) liveBaseRef.current = null;
 			topicRef.current = v;
 			setTopic(v);
 		},
